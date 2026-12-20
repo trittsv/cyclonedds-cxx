@@ -21,6 +21,41 @@
 #include <dds/core/Reference.hpp>
 #include <org/eclipse/cyclonedds/core/ReportUtils.hpp>
 
+#include <functional>
+#include <type_traits>
+
+namespace org { namespace eclipse { namespace cyclonedds { namespace core {
+
+/* Whether the calling thread is executing a listener callback of the object at obj
+ * (the address of the most derived object) */
+OMG_DDS_API bool in_listener_callback(const void *obj);
+
+/* Run fn on a separate, detached thread */
+OMG_DDS_API void run_detached(const std::function<void()>& fn);
+
+template <typename T>
+inline const void *most_derived(T *p, std::true_type) { return dynamic_cast<const void *>(p); }
+template <typename T>
+inline const void *most_derived(T *p, std::false_type) { return static_cast<const void *>(p); }
+
+/* Deleter for the shared pointers held by references.  Dropping the last reference
+ * to an entity inside one of its own listener callbacks would destroy it on that
+ * thread, but closing the entity waits for its listener callbacks to complete,
+ * and so the thread would wait for itself forever.  Delete it on another thread. */
+struct DelegateDeleter
+{
+  template <typename T>
+  void operator()(T *p) const
+  {
+    if (p != nullptr && in_listener_callback(most_derived(p, std::is_polymorphic<T>())))
+      run_detached([p]() { delete p; });
+    else
+      delete p;
+  }
+};
+
+} } } }
+
 // Implementation
 template <typename DELEGATE>
 dds::core::Reference<DELEGATE>::Reference(dds::core::null_type&) : impl_()
@@ -48,7 +83,7 @@ dds::core::Reference<DELEGATE>::Reference(const Reference<D>& ref)
 }
 
 template <typename DELEGATE>
-dds::core::Reference<DELEGATE>::Reference(DELEGATE_T* p) : impl_(p)
+dds::core::Reference<DELEGATE>::Reference(DELEGATE_T* p) : impl_(p, org::eclipse::cyclonedds::core::DelegateDeleter())
 {
 }
 
@@ -201,7 +236,7 @@ typename dds::core::Reference<DELEGATE>::DELEGATE_REF_T& ()
 template <typename DELEGATE>
 void dds::core::Reference<DELEGATE>::set_ref(DELEGATE_T* p)
 {
-    impl_.reset(p);
+    impl_.reset(p, org::eclipse::cyclonedds::core::DelegateDeleter());
 }
 
 

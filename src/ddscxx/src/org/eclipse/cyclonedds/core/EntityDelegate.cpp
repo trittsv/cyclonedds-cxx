@@ -25,7 +25,29 @@
 #include "dds/dds.h"
 #include "dds/ddsrt/sync.h"
 
+#include <algorithm>
 #include <cassert>
+#include <thread>
+#include <vector>
+
+namespace {
+  // Entities (most derived addresses) for which this thread is executing a listener callback
+  thread_local std::vector<const void *> listener_callbacks_in_progress;
+}
+
+bool org::eclipse::cyclonedds::core::in_listener_callback(const void *obj)
+{
+  return std::find(listener_callbacks_in_progress.begin(), listener_callbacks_in_progress.end(), obj) != listener_callbacks_in_progress.end();
+}
+
+void org::eclipse::cyclonedds::core::run_detached(const std::function<void()>& fn)
+{
+  try {
+    std::thread(fn).detach();
+  } catch (...) {
+    fn();
+  }
+}
 
 org::eclipse::cyclonedds::core::ListenerArg::ListenerArg(EntityDelegate *cpp_ref_, bool reset_on_invoke_) :
     cpp_ref(cpp_ref_), reset_on_invoke(reset_on_invoke_)
@@ -285,11 +307,15 @@ bool org::eclipse::cyclonedds::core::EntityDelegate::obtain_callback_lock ()
   }
   ddsrt_mutex_unlock (static_cast<ddsrt_mutex_t*>(this->callback_mutex));
 
+  if (result)
+    listener_callbacks_in_progress.push_back(dynamic_cast<const void *>(this));
   return result;
 }
 
 void org::eclipse::cyclonedds::core::EntityDelegate::release_callback_lock ()
 {
+    listener_callbacks_in_progress.pop_back();
+
     ddsrt_mutex_lock (static_cast<ddsrt_mutex_t*>(this->callback_mutex));
 
   --callback_count;
