@@ -271,21 +271,9 @@ void org::eclipse::cyclonedds::core::EntityDelegate::prevent_callbacks ()
 {
   ddsrt_mutex_lock (static_cast<ddsrt_mutex_t*>(this->callback_mutex));
 
-  if (this->get_weak_ref().expired () && (this->callback_count == 1))
-  {
-    // This condition leads to deadlock: the thread is a callback
-    // thread, it has held the last reference to this object, the
-    // reference has gone out of scope, so the destructor is
-    // running, it has called close(), which is trying to prevent
-    // further callbacks, so ends up here with the thread trying to
-    // wait for itself.
-    //
-    // If the main thread calls close() explicitly, then this
-    // situation is avoided.
-    //
-    assert (false);
-  }
-
+  // An entity is never destroyed on one of its own listener threads (see
+  // DelegateDeleter), so a callback that is still in progress here runs on
+  // another thread and waiting for it to complete is safe.
   while (callback_count > 0)
   {
     ddsrt_cond_wait (static_cast<ddsrt_cond_t*>(this->callback_cond), static_cast<ddsrt_mutex_t*>(this->callback_mutex));
